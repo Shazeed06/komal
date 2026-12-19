@@ -1026,11 +1026,28 @@ function scheduleTune(){
   for (const [f,b] of MELODY){ playNote(audioCtx, f, t, b * BEAT); t += b * BEAT; }
   return (t - audioCtx.currentTime) + 1.1;
 }
+function setMusicUI(){
+  const btn = document.getElementById('music'), lbl = document.getElementById('music-lbl');
+  const playing = musicOn && audioCtx && audioCtx.state === 'running';
+  btn.classList.toggle('on', playing);
+  btn.setAttribute('aria-pressed', playing ? 'true' : 'false');
+  lbl.textContent = !musicOn ? 'Play jingle' : (playing ? 'Pause jingle' : 'Tap for jingle');
+}
 function startMusic(){
   try {
-    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    if (audioCtx.state === 'suspended') audioCtx.resume();
-    const run = () => { if (!musicOn) return; loopTimer = setTimeout(run, scheduleTune() * 1000); };
+    if (!audioCtx){
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      audioCtx.onstatechange = setMusicUI;
+    }
+    audioCtx.resume().catch(() => {});
+    clearTimeout(loopTimer);
+    /* only schedule notes while the context is actually running, so a
+       blocked autoplay never queues up a pile of notes */
+    const run = () => {
+      if (!musicOn) return;
+      if (audioCtx.state === 'running') loopTimer = setTimeout(run, scheduleTune() * 1000);
+      else loopTimer = setTimeout(run, 250);
+    };
     run();
     return true;
   } catch (e) { return false; }
@@ -1040,17 +1057,31 @@ function stopMusic(){
   if (audioCtx && audioCtx.state === 'running') audioCtx.suspend();
 }
 function toggleMusic(){
-  const btn = document.getElementById('music'), lbl = document.getElementById('music-lbl');
-  if (musicOn){
-    musicOn = false; stopMusic();
-    btn.classList.remove('on'); btn.setAttribute('aria-pressed','false');
-    lbl.textContent = 'Play jingle';
-  } else {
+  if (musicOn){ musicOn = false; stopMusic(); }
+  else {
     musicOn = true;
-    if (!startMusic()){ musicOn = false; lbl.textContent = 'No sound'; return; }
-    btn.classList.add('on'); btn.setAttribute('aria-pressed','true');
-    lbl.textContent = 'Pause jingle';
+    if (!startMusic()){ musicOn = false; document.getElementById('music-lbl').textContent = 'No sound'; return; }
   }
+  setMusicUI();
+}
+/* Play as soon as the page opens. Browsers often block sound until the
+   visitor interacts, so if that happens it starts on the first tap/key. */
+function autoplayJingle(){
+  musicOn = true;
+  if (!startMusic()){ musicOn = false; setMusicUI(); return; }
+  setMusicUI();
+  const unlock = e => {
+    if (e.target && e.target.closest && e.target.closest('#music')) return;   /* the toggle handles itself */
+    if (musicOn && audioCtx) audioCtx.resume().catch(() => {});
+    ['pointerdown','keydown','touchstart'].forEach(t => document.removeEventListener(t, unlock, true));
+  };
+  ['pointerdown','keydown','touchstart'].forEach(t => document.addEventListener(t, unlock, true));
+  /* be polite: hush while the tab is in the background */
+  document.addEventListener('visibilitychange', () => {
+    if (!audioCtx || !musicOn) return;
+    if (document.hidden) audioCtx.suspend().catch(() => {});
+    else audioCtx.resume().catch(() => {});
+  });
 }
 function chime(){
   if (!musicOn || !audioCtx) return;
@@ -1278,6 +1309,7 @@ function start(saved){
   }
 
   document.getElementById('music').addEventListener('click', toggleMusic);
+  autoplayJingle();
   document.getElementById('go-pick').addEventListener('click', () => {
     if (!state.picked && !state.custom){ state.order = shuffled(GIFTS.length); buildGrid(); }
     showScene('pick');
